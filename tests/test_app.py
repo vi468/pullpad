@@ -156,3 +156,27 @@ def test_table_header_columns_align_with_rows_when_list_scrolls(tmp_path: Path) 
             assert app.query_one("#repo-list").show_vertical_scrollbar
 
     asyncio.run(scenario())
+
+
+def test_hover_over_button_highlights_the_whole_row(tmp_path: Path) -> None:
+    repos = [Repo(tmp_path / f"repo-{index}", f"repo-{index}") for index in range(3)]
+
+    async def scenario() -> None:
+        app = PullpadApp(repos, state_path=tmp_path / "state.json")
+        async with app.run_test(size=(102, 24)) as pilot:
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            rows = list(app.query(".repo-row"))
+
+            await pilot.hover(rows[0].query_one(Button))
+            await pilot.pause()
+            assert rows[0].has_class("hovered")
+            assert not rows[1].has_class("hovered")
+
+            await pilot.hover(rows[1].query_one(Button))
+            await pilot.pause()
+            assert not rows[0].has_class("hovered")
+            assert rows[1].has_class("hovered")
+
+    asyncio.run(scenario())

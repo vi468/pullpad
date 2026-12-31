@@ -8,6 +8,7 @@ from typing import Sequence
 
 from rich.markup import escape
 from rich.text import Text
+from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
@@ -24,7 +25,7 @@ LOG_OUTPUT_LIMIT = 3000
 COLOR_OK = "#64D484"
 COLOR_ERROR = "#FF7B93"
 COLOR_WARN = "#FFBA41"
-COLOR_MUTED = "#8B949E"
+COLOR_MUTED = "#A8B3C1"
 COLOR_SYNC = "#5AA9FF"
 
 
@@ -45,6 +46,16 @@ def shorten_path(path: Path) -> str:
             continue
         return "~" if str(relative) == "." else f"~/{relative.as_posix()}"
     return str(path)
+
+
+class RepoRow(Horizontal):
+    """Строка таблицы: подсвечивается целиком, даже когда курсор на кнопке."""
+
+    def on_enter(self, event: events.Enter) -> None:
+        self.add_class("hovered")
+
+    def on_leave(self, event: events.Leave) -> None:
+        self.remove_class("hovered")
 
 
 class PullpadApp(App[None]):
@@ -91,8 +102,9 @@ class PullpadApp(App[None]):
     .repo-row.even {
         background: $surface-lighten-1;
     }
-    .repo-row:hover {
-        background: $boost;
+    .repo-row.hovered,
+    .repo-row:focus-within {
+        background: $primary-background-darken-1;
         border-left: solid $accent;
     }
     .repo-name {
@@ -227,7 +239,7 @@ class PullpadApp(App[None]):
                 self._button_to_path[button_id] = repo.path
                 is_busy = repo.path in self.busy
                 rows.append(
-                    Horizontal(
+                    RepoRow(
                         Label(self._name_markup(repo), classes="repo-name"),
                         Label(
                             self._meta_markup(repo),
