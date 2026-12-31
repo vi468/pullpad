@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pullpad</title>
+<style>
+  :root {
+    --bg: #0c0e12;
+    --panel: #12151b;
+    --panel-2: #171b22;
+    --line: rgba(255, 255, 255, .07);
+    --line-strong: rgba(255, 255, 255, .12);
+    --text: #e9eef5;
+    --muted: #8b95a3;
+    --dim: #667080;
+    --green: #7ee787;
+    --green-btn: #67d987;
+    --amber: #f2b45a;
+    --red: #ff8a8a;
+    --blue: #7cb7ff;
+    --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; }
+  .wrap { max-width: 1220px; margin: 0 auto; padding: 26px 30px 26px; }
+
+  .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+  .brand h1 { margin: 0; font-size: 27px; letter-spacing: -.01em; font-weight: 700; }
+  .brand p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  .top-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px;
+    border-radius: 999px; background: rgba(126, 231, 135, .08);
+    border: 1px solid rgba(126, 231, 135, .22); color: #a9e6b5; font-size: 12px;
+  }
+  .chip i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); display: inline-block; }
+  .ghost {
+    background: transparent; color: #c3ccd9; border: 1px solid var(--line-strong);
+    border-radius: 8px; padding: 7px 13px; font-size: 13px; cursor: pointer;
+  }
+  .ghost:hover { border-color: rgba(255, 255, 255, .22); color: #fff; }
+  .ghost:disabled { opacity: .55; cursor: default; }
+  .ghost:focus-visible, .pull:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+  .banner {
+    margin: 0 0 14px; padding: 10px 14px; border-radius: 9px;
+    background: rgba(255, 110, 110, .1); border: 1px solid rgba(255, 110, 110, .28);
+    color: #ffc4c4; font-size: 13px;
+  }
+  .banner.warn {
+    background: rgba(242, 180, 90, .09); border-color: rgba(242, 180, 90, .28); color: #f6d29b;
+  }
+  .warning { color: var(--amber); font-size: 12.5px; margin: 0 0 10px; }
+
+  .table {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    overflow-x: auto;
+  }
+  .cols, .row {
+    display: grid;
+    grid-template-columns: 170px minmax(0, 1fr) 330px 150px 98px;
+    align-items: center; column-gap: 18px; padding: 0 18px;
+    min-width: 980px;
+  }
+  .cols {
+    height: 38px; color: var(--dim); font-size: 11px; letter-spacing: .08em;
+    text-transform: uppercase; border-bottom: 1px solid var(--line);
+  }
+  .cols .right, .action { text-align: right; }
+  .row { height: 47px; border-bottom: 1px solid var(--line); position: relative; }
+  .row:last-child { border-bottom: none; }
+  .row:hover, .row:focus-within { background: #1b222c; }
+  .row:hover::before, .row:focus-within::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: #4f9bff;
+  }
+  .proj { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .path {
+    color: #94a0b0; font-family: var(--mono); font-size: 12px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .branchline { display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 12.5px; white-space: nowrap; overflow: hidden; }
+  .branch { color: #cdd6e1; }
+  .clean { color: var(--green); }
+  .dirty { color: var(--amber); }
+  .ahead { color: var(--blue); font-size: 12px; }
+  .status { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status.ok { color: #8fdc9c; }
+  .status.err { color: var(--red); }
+  .status.busy { color: var(--amber); }
+  .pull {
+    min-width: 76px; padding: 6px 14px; border-radius: 7px; border: none;
+    background: var(--green-btn); color: #06210f; font-weight: 650; font-size: 13px;
+    cursor: pointer;
+  }
+  .pull:hover:not(:disabled) { filter: brightness(1.06); }
+  .pull:disabled { background: rgba(126, 231, 135, .14); color: #85c795; cursor: default; }
+  .empty { padding: 22px 18px; color: var(--muted); font-size: 13px; }
+
+  .log {
+    margin-top: 16px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; overflow: hidden;
+  }
+  .log-head {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 10px 18px; border-bottom: 1px solid var(--line);
+    color: var(--dim); font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
+  }
+  .log-head .name { color: var(--muted); letter-spacing: normal; text-transform: none; font-family: var(--mono); font-size: 12px; }
+  .log-body {
+    padding: 13px 18px 15px; font-family: var(--mono); font-size: 12.5px; line-height: 1.65;
+    color: #c4cdd9; max-height: 270px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .log-body .muted { color: #7d8795; }
+  .log-body .log-headline.ok { color: #8fdc9c; }
+  .log-body .log-headline.err { color: var(--red); }
+
+  .foot { margin-top: 14px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: #5f6978; font-size: 12px; }
+  .foot code { font-family: var(--mono); font-size: 11.5px; color: #7d8795; }
+
+  @media (max-width: 640px) {
+    .wrap { padding: 18px 14px; }
+    .top { flex-direction: column; }
+    .top-right { justify-content: flex-start; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <h1>Pullpad</h1>
+      <p>git pull --ff-only — в один клик</p>
+    </div>
+    <div class="top-right">
+      <span class="chip"><i></i>только этот компьютер</span>
+      <button id="refresh" class="ghost" type="button">Обновить статусы</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" role="alert" hidden></div>
+  <div id="warnings" hidden></div>
+
+  <main>
+    <section class="table" aria-label="Репозитории">
+      <div class="cols" aria-hidden="true">
+        <span>Проект</span>
+        <span>Путь</span>
+        <span>Ветка / состояние</span>
+        <span>Статус</span>
+        <span class="right">Действие</span>
+      </div>
+      <div id="rows"></div>
+      <div id="empty" class="empty">Загружаю статусы…</div>
+    </section>
+
+    <section class="log" aria-label="Лог последнего действия">
+      <div class="log-head"><span>Лог последнего действия</span><span class="name" id="log-name"></span></div>
+      <div class="log-body" id="log-body" aria-live="polite"></div>
+    </section>
+
+    <div class="foot">
+      <span>Pull = <code>git pull --ff-only --no-rebase --no-autostash</code></span>
+      <span>127.0.0.1 · токен на запуск</span>
+    </div>
+  </main>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const rowsEl = $("rows");
+  const emptyEl = $("empty");
+  const bannerEl = $("banner");
+  const warningsEl = $("warnings");
+  const logNameEl = $("log-name");
+  const logBodyEl = $("log-body");
+  const refreshBtn = $("refresh");
+
+  const inFlight = new Set();
+  let currentState = { home: "", repos: [], warnings: [] };
+  let token = "";
+  let loading = false;
+  let initialised = false;
+
+  // Токен приходит во фрагменте ссылки: он не уходит на сервер при загрузке
+  // страницы и не попадает в access-логи. Убираем его из адресной строки,
+  // но запоминаем в sessionStorage, чтобы пережить перезагрузку вкладки.
+  (function readToken() {
+    if (location.hash.length > 1) {
+      try {
+        token = decodeURIComponent(location.hash.slice(1));
+      } catch (_) {
+        token = location.hash.slice(1);
+      }
+      try { sessionStorage.setItem("pullpad.token", token); } catch (_) {}
+      history.replaceState(null, "", location.pathname + location.search);
+    } else {
+      try { token = sessionStorage.getItem("pullpad.token") || ""; } catch (_) { token = ""; }
+    }
+  })();
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function showBanner(text, kind) {
+    bannerEl.textContent = text;
+    bannerEl.className = "banner" + (kind ? " " + kind : "");
+    bannerEl.hidden = false;
+  }
+
+  function hideBanner() {
+    bannerEl.hidden = true;
+    bannerEl.textContent = "";
+  }
+
+  async function api(path, options) {
+    const opts = options || {};
+    const headers = { "Authorization": "Bearer " + token };
+    let body;
+    if (opts.method === "POST") {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(opts.body || {});
+    }
+    const response = await fetch(path, {
+      method: opts.method || "GET",
+      headers,
+      body,
+      cache: "no-store",
+    });
+    let data = null;
+    try { data = await response.json(); } catch (_) {}
+    if (!response.ok) {
+      const error = new Error(data && data.error ? data.error : "HTTP " + response.status);
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  function handleError(error) {
+    if (error && error.status === 401) {
+      showBanner("Токен не подошёл. Перезапусти pullpad web и открой свежую ссылку из терминала.");
+    } else if (error && error.status === 403) {
+      showBanner("Сервер отклонил запрос. Открывай страницу по адресу http://127.0.0.1:порт/.");
+    } else {
+      showBanner("Не получилось: " + (error && error.message ? error.message : String(error)));
+    }
+  }
+
+  function formatTime(timestamp) {
+    const moment = new Date(timestamp * 1000);
+    const now = new Date();
+    const sameDay = moment.getFullYear() === now.getFullYear()
+      && moment.getMonth() === now.getMonth()
+      && moment.getDate() === now.getDate();
+    const hours = String(moment.getHours()).padStart(2, "0");
+    const minutes = String(moment.getMinutes()).padStart(2, "0");
+    if (sameDay) return hours + ":" + minutes;
+    const day = String(moment.getDate()).padStart(2, "0");
+    const month = String(moment.getMonth() + 1).padStart(2, "0");
+    return day + "." + month + " " + hours + ":" + minutes;
+  }
+
+  function shortenPath(path) {
+    const home = currentState.home;
+    if (home && path === home) return "~";
+    if (home && path.startsWith(home + "/")) return "~" + path.slice(home.length);
+    return path;
+  }
+
+  function renderRow(repo) {
+    const status = repo.status || {};
+    const busy = Boolean(repo.busy) || inFlight.has(repo.id);
+
+    const row = el("div", "row");
+
+    const name = el("span", "proj", repo.name);
+    name.title = repo.name;
+
+    const path = el("span", "path", shortenPath(repo.path));
+    path.title = repo.path;
+
+    const meta = el("span", "branchline");
+    if (status.error) {
+      meta.appendChild(el("span", "status err", "нет статуса"));
+      meta.title = status.error;
+    } else {
+      let branch = status.branch || "?";
+      if (branch === "(detached)") branch = "detached";
+      meta.appendChild(el("span", "branch", branch));
+      meta.appendChild(el("span", status.dirty ? "dirty" : "clean",
+        status.dirty ? "● изменения" : "● чисто"));
+      const sync = [];
+      if (status.ahead) sync.push("↑" + status.ahead);
+      if (status.behind) sync.push("↓" + status.behind);
+      if (typeof status.ahead === "number" && typeof status.behind === "number" && sync.length) {
+        meta.appendChild(el("span", "ahead", sync.join(" ")));
+      }
+    }
+
+    const statusCell = el("span", "status");
+    if (busy) {
+      statusCell.classList.add("busy");
+      statusCell.textContent = "тяну…";
+    } else if (repo.result) {
+      if (repo.result.ok) {
+        statusCell.classList.add("ok");
+        statusCell.textContent = repo.result.summary + " " + formatTime(repo.result.time);
+      } else {
+        statusCell.classList.add("err");
+        statusCell.textContent = "ошибка — см. лог";
+        statusCell.title = repo.result.summary;
+      }
+    } else if (status.error) {
+      statusCell.classList.add("err");
+      statusCell.textContent = "ошибка статуса";
+      statusCell.title = status.error;
+    } else if (repo.last_pulled) {
+      statusCell.textContent = "обновлён " + formatTime(repo.last_pulled);
+    } else {
+      statusCell.textContent = "готов";
+    }
+
+    const action = el("span", "action");
+    const button = el("button", "pull", busy ? "Тяну…" : "Pull");
+    button.type = "button";
+    button.disabled = busy;
+    button.setAttribute("aria-label", "Pull " + repo.name);
+    button.addEventListener("click", () => pull(repo));
+    action.appendChild(button);
+
+    row.appendChild(name);
+    row.appendChild(path);
+    row.appendChild(meta);
+    row.appendChild(statusCell);
+    row.appendChild(action);
+    return row;
+  }
+
+  function renderWarnings() {
+    const warnings = currentState.warnings || [];
+    warningsEl.replaceChildren();
+    warningsEl.hidden = warnings.length === 0;
+    for (const warning of warnings) {
+      warningsEl.appendChild(el("div", "warning", "⚠ " + warning));
+    }
+  }
+
+  function renderLog() {
+    const withResults = (currentState.repos || []).filter((repo) => repo.result);
+    logBodyEl.replaceChildren();
+    if (!withResults.length) {
+      logNameEl.textContent = "";
+      logBodyEl.appendChild(el("div", "muted", "Пока ничего не тянулось в этой сессии."));
+      return;
+    }
+    let latest = withResults[0];
+    for (const repo of withResults) {
+      if (repo.result.time >= latest.result.time) latest = repo;
+    }
+    const result = latest.result;
+    logNameEl.textContent = latest.name;
+    logBodyEl.appendChild(el("div", result.ok ? "log-headline ok" : "log-headline err",
+      (result.ok ? "✓ " : "✗ ") + latest.name + ": " + result.summary));
+    if (result.output) {
+      for (const line of result.output.split("\n")) {
+        logBodyEl.appendChild(el("div", "log-line", line));
+      }
+    } else if (result.ok) {
+      logBodyEl.appendChild(el("div", "muted", "git не вывел сообщений."));
+    }
+  }
+
+  function render() {
+    const repos = currentState.repos || [];
+    rowsEl.replaceChildren();
+    for (const repo of repos) rowsEl.appendChild(renderRow(repo));
+
+    if (!initialised) {
+      emptyEl.hidden = false;
+      emptyEl.textContent = "Загружаю статусы…";
+    } else if (!repos.length) {
+      emptyEl.hidden = false;
+      emptyEl.textContent = "Репозитории не найдены. Запусти pullpad web из папки с проектами или укажи её аргументом.";
+    } else {
+      emptyEl.hidden = true;
+    }
+
+    renderWarnings();
+    renderLog();
+  }
+
+  function setLoading(value) {
+    loading = value;
+    refreshBtn.disabled = value;
+    refreshBtn.textContent = value ? "Обновляю…" : "Обновить статусы";
+  }
+
+  async function loadState() {
+    setLoading(true);
+    try {
+      currentState = await api("/api/state");
+      initialised = true;
+      hideBanner();
+    } catch (error) {
+      initialised = true;
+      handleError(error);
+    } finally {
+      setLoading(false);
+      render();
+    }
+  }
+
+  async function pull(repo) {
+    if (inFlight.has(repo.id) || repo.busy) return;
+    inFlight.add(repo.id);
+    render();
+    try {
+      const data = await api("/api/pull", { method: "POST", body: { id: repo.id } });
+      currentState = data.state;
+      if (data.state_error) {
+        showBanner("Pull выполнен, но состояние не сохранилось: " + data.state_error, "warn");
+      } else {
+        hideBanner();
+      }
+    } catch (error) {
+      handleError(error);
+      try {
+        currentState = await api("/api/state");
+      } catch (stateError) {
+        handleError(stateError);
+      }
+    } finally {
+      inFlight.delete(repo.id);
+      render();
+    }
+  }
+
+  refreshBtn.addEventListener("click", () => {
+    if (!loading) loadState();
+  });
+
+  // r — как в TUI.
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "r" || event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target;
+    if (target && target.tagName && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+    if (!loading) loadState();
+  });
+
+  // Вернулся на вкладку — перечитай локальные статусы, как по «r».
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && initialised && !loading) loadState();
+  });
+
+  render();
+  loadState();
+})();
+</script>
+</body>
+</html>
