@@ -180,3 +180,28 @@ def test_hover_over_button_highlights_the_whole_row(tmp_path: Path) -> None:
             assert rows[1].has_class("hovered")
 
     asyncio.run(scenario())
+
+
+def test_refresh_detects_remote_updates(remote_pair: RemoteSetup, tmp_path: Path) -> None:
+    clone = remote_pair.clone.resolve()
+
+    async def scenario() -> None:
+        app = PullpadApp([Repo(clone, "clone")], state_path=tmp_path / "state.json")
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert app.statuses[clone].behind == 0
+
+            commit_file(remote_pair.seed, "fresh.txt", "fresh\n", "fresh")
+            run_git(remote_pair.seed, "push")
+
+            await pilot.press("r")
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+
+            assert app.statuses[clone].behind == 1
+            assert "есть обновления ↓1" in app._status_markup(app.repos[0])
+
+    asyncio.run(scenario())

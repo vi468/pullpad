@@ -3,10 +3,11 @@ from __future__ import annotations
 import asyncio
 import os
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 DEFAULT_STATUS_TIMEOUT = 15.0
+DEFAULT_FETCH_TIMEOUT = 20.0
 DEFAULT_PULL_TIMEOUT = 120.0
 TIMEOUT_CODE = 124
 
@@ -18,6 +19,7 @@ class RepoStatus:
     ahead: int | None = None
     behind: int | None = None
     error: str | None = None
+    fetch_error: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -134,6 +136,30 @@ async def read_status(
         elif line and not line.startswith("#"):
             dirty = True
     return RepoStatus(branch=branch, dirty=dirty, ahead=ahead, behind=behind)
+
+
+async def refresh_status(
+    path: Path,
+    *,
+    fetch_timeout: float = DEFAULT_FETCH_TIMEOUT,
+    timeout: float = DEFAULT_STATUS_TIMEOUT,
+) -> RepoStatus:
+    """Статус после ``git fetch``: ``behind`` показывает новые коммиты на сервере.
+
+    Сам fetch рабочее дерево не меняет — только remote-tracking ссылки.
+    Если сеть или доступ не сработали, локальный статус всё равно возвращается,
+    а причина лежит в ``fetch_error`` (тогда ahead/behind неизвестны — None).
+    """
+    code, out, err = await _run_git(path, "fetch", "--quiet", timeout=fetch_timeout)
+    status = await read_status(path, timeout=timeout)
+    if code == 0 or status.error is not None:
+        return status
+    message = (
+        _first_line(err)
+        or _first_line(out)
+        or f"git fetch завершился с кодом {code}"
+    )
+    return replace(status, ahead=None, behind=None, fetch_error=message)
 
 
 async def pull_ff_only(

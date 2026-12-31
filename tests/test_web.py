@@ -286,3 +286,35 @@ def test_tokens_are_random_per_server(remote_pair: RemoteSetup, tmp_path: Path) 
     finally:
         first.server_close()
         second.server_close()
+
+
+def test_state_fetches_remote_updates(remote_pair: RemoteSetup, start_web) -> None:
+    clone = remote_pair.clone
+    server, _ = start_web([repo_for(clone)])
+
+    commit_file(remote_pair.seed, "fresh.txt", "fresh\n", "fresh")
+    run_git(remote_pair.seed, "push")
+
+    status, _, body = request(server, "GET", "/api/state", token=TOKEN)
+    assert status == 200
+    repo = json.loads(body)["repos"][0]
+    assert repo["status"]["behind"] == 1
+    assert repo["status"]["ahead"] == 0
+    assert repo["status"]["fetch_error"] is None
+
+
+def test_state_surfaces_fetch_error_without_losing_local_status(
+    remote_pair: RemoteSetup, tmp_path: Path, start_web
+) -> None:
+    clone = remote_pair.clone
+    server, _ = start_web([repo_for(clone)])
+    (clone / "draft.txt").write_text("draft\n", encoding="utf-8")
+    run_git(clone, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+
+    status, _, body = request(server, "GET", "/api/state", token=TOKEN)
+    assert status == 200
+    repo = json.loads(body)["repos"][0]
+    assert repo["status"]["dirty"] is True
+    assert repo["status"]["fetch_error"]
+    assert repo["status"]["ahead"] is None
+    assert repo["status"]["behind"] is None

@@ -15,7 +15,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.css.query import NoMatches
 from textual.widgets import Button, Footer, Header, Label, RichLog, Static
 
-from .git_ops import RepoStatus, pull_ff_only, read_status
+from .git_ops import RepoStatus, pull_ff_only, read_status, refresh_status
 from .models import Repo, repo_key
 from .state import order_repos, save_state
 
@@ -282,7 +282,7 @@ class PullpadApp(App[None]):
             branch = "detached"
         parts = [escape(branch)]
         if status.dirty:
-            parts.append(f"[{COLOR_WARN}]● изменения[/]")
+            parts.append(f"[{COLOR_WARN}]● правки[/]")
         else:
             parts.append(f"[{COLOR_OK}]● чисто[/]")
         if status.ahead is not None and status.behind is not None:
@@ -299,19 +299,25 @@ class PullpadApp(App[None]):
         if repo.path in self.busy:
             return f"[{COLOR_WARN}]тяну…[/]"
         result = self.row_results.get(repo.path)
-        if result is not None:
-            kind, text = result
-            color = COLOR_OK if kind == "ok" else COLOR_ERROR
-            return f"[{color}]{escape(text)}[/]"
+        if result is not None and result[0] != "ok":
+            return f"[{COLOR_ERROR}]{escape(result[1])}[/]"
         status = self.statuses.get(repo.path)
         if status is not None and status.error:
             return f"[{COLOR_ERROR}]ошибка статуса[/]"
+        if status is not None and status.fetch_error:
+            return f"[{COLOR_WARN}]нет проверки[/]"
+        if status is not None and status.behind:
+            return f"[{COLOR_SYNC}]есть обновления ↓{status.behind}[/]"
+        if result is not None:
+            return f"[{COLOR_OK}]{escape(result[1])}[/]"
         timestamp = self.last_pulled.get(repo.state_key)
         if timestamp is not None:
             return f"[{COLOR_MUTED}]обновлён {format_time(timestamp)}[/]"
         if status is None:
             return f"[{COLOR_MUTED}]проверяю…[/]"
-        return f"[{COLOR_MUTED}]готов[/]"
+        if status.ahead is None or status.behind is None:
+            return f"[{COLOR_MUTED}]нет upstream[/]"
+        return f"[{COLOR_MUTED}]актуально[/]"
 
     def _show_busy(self, path: Path, busy: bool) -> None:
         key = repo_key(path)
@@ -373,7 +379,12 @@ class PullpadApp(App[None]):
         if not self.repos:
             return
         results = await asyncio.gather(
-            *(read_status(repo.path) for repo in self.repos),
+            *(
+                read_status(repo.path)
+                if repo.path in self.busy
+                else refresh_status(repo.path)
+                for repo in self.repos
+            ),
             return_exceptions=True,
         )
         for repo, result in zip(self.repos, results):
@@ -383,6 +394,11 @@ class PullpadApp(App[None]):
             if result.error:
                 self._write_log(
                     f"⚠ {repo.name}: статус недоступен — {result.error}",
+                    style=COLOR_WARN,
+                )
+            elif result.fetch_error:
+                self._write_log(
+                    f"⚠ {repo.name}: обновления не проверены — {result.fetch_error}",
                     style=COLOR_WARN,
                 )
         await self._render_rows()

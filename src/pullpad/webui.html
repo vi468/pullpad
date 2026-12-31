@@ -95,6 +95,8 @@
   .status.ok { color: #8fdc9c; }
   .status.err { color: var(--red); }
   .status.busy { color: var(--amber); }
+  .status.warn { color: var(--amber); }
+  .status.update { color: var(--blue); font-weight: 600; }
   .pull {
     min-width: 76px; padding: 6px 14px; border-radius: 7px; border: none;
     background: var(--green-btn); color: #06210f; font-weight: 650; font-size: 13px;
@@ -191,6 +193,7 @@
   let token = "";
   let loading = false;
   let initialised = false;
+  let lastLoadedAt = 0;
 
   // Токен приходит во фрагменте ссылки: он не уходит на сервер при загрузке
   // страницы и не попадает в access-логи. Убираем его из адресной строки,
@@ -303,7 +306,7 @@
       if (branch === "(detached)") branch = "detached";
       meta.appendChild(el("span", "branch", branch));
       meta.appendChild(el("span", status.dirty ? "dirty" : "clean",
-        status.dirty ? "● изменения" : "● чисто"));
+        status.dirty ? "● есть правки" : "● чисто"));
       const sync = [];
       if (status.ahead) sync.push("↑" + status.ahead);
       if (status.behind) sync.push("↓" + status.behind);
@@ -313,26 +316,35 @@
     }
 
     const statusCell = el("span", "status");
+    const syncKnown = typeof status.ahead === "number" && typeof status.behind === "number";
     if (busy) {
       statusCell.classList.add("busy");
       statusCell.textContent = "тяну…";
-    } else if (repo.result) {
-      if (repo.result.ok) {
-        statusCell.classList.add("ok");
-        statusCell.textContent = repo.result.summary + " " + formatTime(repo.result.time);
-      } else {
-        statusCell.classList.add("err");
-        statusCell.textContent = "ошибка — см. лог";
-        statusCell.title = repo.result.summary;
-      }
+    } else if (repo.result && !repo.result.ok) {
+      statusCell.classList.add("err");
+      statusCell.textContent = "ошибка — см. лог";
+      statusCell.title = repo.result.summary;
     } else if (status.error) {
       statusCell.classList.add("err");
       statusCell.textContent = "ошибка статуса";
       statusCell.title = status.error;
+    } else if (status.fetch_error) {
+      statusCell.classList.add("warn");
+      statusCell.textContent = "не удалось проверить обновления";
+      statusCell.title = status.fetch_error;
+    } else if (status.behind > 0) {
+      statusCell.classList.add("update");
+      statusCell.textContent = "есть обновления ↓" + status.behind;
+      statusCell.title = "На GitHub есть новые коммиты — можно нажать Pull";
+    } else if (repo.result) {
+      statusCell.classList.add("ok");
+      statusCell.textContent = repo.result.summary + " " + formatTime(repo.result.time);
     } else if (repo.last_pulled) {
       statusCell.textContent = "обновлён " + formatTime(repo.last_pulled);
+    } else if (!syncKnown) {
+      statusCell.textContent = "нет upstream";
     } else {
-      statusCell.textContent = "готов";
+      statusCell.textContent = "актуально";
     }
 
     const action = el("span", "action");
@@ -421,6 +433,7 @@
       handleError(error);
     } finally {
       setLoading(false);
+      lastLoadedAt = Date.now();
       render();
     }
   }
@@ -462,9 +475,11 @@
     if (!loading) loadState();
   });
 
-  // Вернулся на вкладку — перечитай локальные статусы, как по «r».
+  // Вернулся на вкладку — перечитай статусы, как по «r» (но не чаще раза в 15 с).
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && initialised && !loading) loadState();
+    if (!document.hidden && initialised && !loading && Date.now() - lastLoadedAt > 15000) {
+      loadState();
+    }
   });
 
   render();

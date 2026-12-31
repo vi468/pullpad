@@ -13,7 +13,13 @@ from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import urlsplit
 
-from .git_ops import PullOutcome, RepoStatus, pull_ff_only, read_status
+from .git_ops import (
+    PullOutcome,
+    RepoStatus,
+    pull_ff_only,
+    read_status,
+    refresh_status,
+)
 from .models import Repo
 from .state import order_repos, save_state
 
@@ -51,9 +57,18 @@ def _trim_output(output: str) -> str:
     return text
 
 
-async def _read_all_statuses(repos: Sequence[Repo]) -> dict[Path, RepoStatus]:
+async def _read_all_statuses(
+    repos: Sequence[Repo], busy: set[str], *, fetch: bool
+) -> dict[Path, RepoStatus]:
+    tasks = []
+    for repo in repos:
+        if fetch and repo.key not in busy:
+            tasks.append(refresh_status(repo.path))
+        else:
+            # Занятой репозиторий не дёргаем лишним fetch; после Pull он уже не нужен.
+            tasks.append(read_status(repo.path))
     results = await asyncio.gather(
-        *(read_status(repo.path) for repo in repos), return_exceptions=True
+        *tasks, return_exceptions=True
     )
     statuses: dict[Path, RepoStatus] = {}
     for repo, result in zip(repos, results):
@@ -84,7 +99,7 @@ class WebState:
         self._busy: set[str] = set()
         self._results: dict[str, dict[str, Any]] = {}
 
-    def snapshot(self) -> dict[str, Any]:
+    def snapshot(self, *, fetch: bool = True) -> dict[str, Any]:
         with self._lock:
             repos = list(self._repos)
             last_pulled = dict(self._last_pulled)
@@ -92,7 +107,7 @@ class WebState:
             results = {key: dict(value) for key, value in self._results.items()}
             warnings = list(self._warnings)
 
-        statuses = asyncio.run(_read_all_statuses(repos))
+        statuses = asyncio.run(_read_all_statuses(repos, busy, fetch=fetch))
         items: list[dict[str, Any]] = []
         for repo in repos:
             status = statuses.get(repo.path) or RepoStatus(error="статус недоступен")
@@ -107,6 +122,7 @@ class WebState:
                         "ahead": status.ahead,
                         "behind": status.behind,
                         "error": status.error,
+                        "fetch_error": status.fetch_error,
                     },
                     "busy": repo.key in busy,
                     "last_pulled": last_pulled.get(repo.state_key),
@@ -161,7 +177,13 @@ class WebState:
             with self._lock:
                 self._busy.discard(repo_id)
 
-        return {"result": result, "state": self.snapshot(), "state_error": state_error}
+        # Только что сделанный pull уже сходил в сеть; остальные репозитории
+        # не перепроверяем, чтобы не устраивать лишний шторм fetch'ей.
+        return {
+            "result": result,
+            "state": self.snapshot(fetch=False),
+            "state_error": state_error,
+        }
 
 
 class PullpadHTTPServer(ThreadingHTTPServer):

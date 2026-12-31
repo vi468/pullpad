@@ -3,7 +3,13 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from pullpad.git_ops import TIMEOUT_CODE, _run_git, pull_ff_only, read_status
+from pullpad.git_ops import (
+    TIMEOUT_CODE,
+    _run_git,
+    pull_ff_only,
+    read_status,
+    refresh_status,
+)
 
 from conftest import RemoteSetup, commit_file, run_git
 
@@ -140,3 +146,37 @@ def test_timeout_kills_process_and_reports(monkeypatch) -> None:
     assert code == TIMEOUT_CODE
     assert "не ответил" in err
     assert process.killed
+
+
+def test_refresh_status_sees_remote_commits(remote_pair: RemoteSetup) -> None:
+    clone = remote_pair.clone
+    commit_file(remote_pair.seed, "fresh.txt", "fresh\n", "fresh")
+    run_git(remote_pair.seed, "push")
+
+    # Без fetch локальные remote-tracking ссылки ещё старые.
+    stale = asyncio.run(read_status(clone))
+    assert stale.behind == 0
+
+    fresh = asyncio.run(refresh_status(clone))
+    assert fresh.ok
+    assert fresh.fetch_error is None
+    assert fresh.behind == 1
+    assert fresh.ahead == 0
+    assert not fresh.dirty
+
+
+def test_refresh_status_keeps_local_status_when_fetch_fails(
+    remote_pair: RemoteSetup, tmp_path
+) -> None:
+    clone = remote_pair.clone
+    (clone / "draft.txt").write_text("draft\n", encoding="utf-8")
+    run_git(clone, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+
+    status = asyncio.run(refresh_status(clone))
+
+    assert status.ok
+    assert status.fetch_error
+    assert status.branch == "main"
+    assert status.dirty is True
+    assert status.ahead is None
+    assert status.behind is None
