@@ -63,15 +63,17 @@ class PullpadApp(App[None]):
     }
     #repo-list {
         height: 1fr;
-        padding: 1 2 0 2;
+        padding: 0 2;
     }
     .repo-row {
-        height: 4;
-        margin-bottom: 1;
+        height: 1;
         padding: 0 1;
         background: $surface;
         border-left: solid $primary;
         align: left middle;
+    }
+    .repo-row.even {
+        background: $surface-lighten-1;
     }
     .repo-row:hover {
         background: $boost;
@@ -79,30 +81,34 @@ class PullpadApp(App[None]):
     }
     .repo-name {
         width: 1fr;
-        height: 2;
+        height: 1;
         padding: 0 1 0 0;
         text-wrap: nowrap;
         text-overflow: ellipsis;
     }
     .repo-meta {
-        width: 26;
+        width: 24;
+        height: 1;
         padding: 0 1;
         text-wrap: nowrap;
         text-overflow: ellipsis;
     }
     .repo-status {
-        width: 22;
+        width: 20;
+        height: 1;
         padding: 0 1;
         text-wrap: nowrap;
         text-overflow: ellipsis;
     }
     .pull-button {
-        min-width: 9;
-        height: 3;
+        min-width: 8;
+        height: 1;
+        padding: 0 1;
+        border: none;
     }
     #log {
-        height: 8;
-        margin: 1 2 0 2;
+        height: 5;
+        margin: 0 2 0 2;
         padding: 0 1;
         border: round $primary-background-lighten-2;
         background: $surface;
@@ -187,7 +193,7 @@ class PullpadApp(App[None]):
                 return
 
             rows: list[Horizontal] = []
-            for repo in self.repos:
+            for index, repo in enumerate(self.repos):
                 key = repo.key
                 button_id = f"pull-{key}"
                 self._button_to_path[button_id] = repo.path
@@ -211,16 +217,17 @@ class PullpadApp(App[None]):
                             variant="success",
                             classes="pull-button",
                             disabled=is_busy,
+                            compact=True,
                         ),
                         id=f"row-{key}",
-                        classes="repo-row",
+                        classes="repo-row even" if index % 2 else "repo-row",
                     )
                 )
             await container.mount_all(rows)
 
     def _name_markup(self, repo: Repo) -> str:
         return (
-            f"[bold]{escape(repo.name)}[/]\n"
+            f"[bold]{escape(repo.name)}[/]  "
             f"[{COLOR_MUTED}]{escape(shorten_path(repo.path))}[/]"
         )
 
