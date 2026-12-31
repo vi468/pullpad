@@ -62,8 +62,24 @@ class PullpadApp(App[None]):
         color: $text;
     }
     #repo-list {
+        width: 100%;
         height: 1fr;
         padding: 0 2;
+        scrollbar-size-vertical: 1;
+        scrollbar-gutter: stable;
+    }
+    #table-header {
+        height: 1;
+        margin: 0 3 0 2;
+        padding: 0 1;
+        background: $boost;
+        border-left: solid $boost;
+        align: left middle;
+    }
+    .table-heading {
+        height: 1;
+        color: $text-muted;
+        text-style: bold;
     }
     .repo-row {
         height: 1;
@@ -101,10 +117,15 @@ class PullpadApp(App[None]):
         text-overflow: ellipsis;
     }
     .pull-button {
+        width: 8;
         min-width: 8;
         height: 1;
         padding: 0 1;
         border: none;
+    }
+    .header-action {
+        width: 8;
+        height: 1;
     }
     #log {
         height: 5;
@@ -148,6 +169,13 @@ class PullpadApp(App[None]):
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True, icon="↓")
+        yield Horizontal(
+            Label("ПРОЕКТ", classes="repo-name table-heading"),
+            Label("ВЕТКА / СОСТОЯНИЕ", classes="repo-meta table-heading"),
+            Label("СТАТУС", classes="repo-status table-heading"),
+            Label("", classes="header-action"),
+            id="table-header",
+        )
         yield VerticalScroll(id="repo-list")
         yield RichLog(
             id="log",

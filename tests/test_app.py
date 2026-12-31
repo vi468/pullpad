@@ -4,7 +4,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from textual.widgets import Button
+from textual.widgets import Button, Label
 
 from pullpad.app import PullpadApp
 from pullpad.models import Repo, repo_key
@@ -131,5 +131,28 @@ def test_empty_repository_list_renders_hint(tmp_path: Path) -> None:
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert app.query("#empty")
+
+    asyncio.run(scenario())
+
+
+def test_table_header_columns_align_with_rows_when_list_scrolls(tmp_path: Path) -> None:
+    repos = [Repo(tmp_path / f"repo-{index:02}", f"repo-{index:02}") for index in range(30)]
+
+    async def scenario() -> None:
+        app = PullpadApp(repos, state_path=tmp_path / "state.json")
+        async with app.run_test(size=(102, 24)) as pilot:
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+
+            header_labels = list(app.query_one("#table-header").query(Label))
+            first_row = app.query(".repo-row").first()
+            row_cells = [*first_row.query(Label), first_row.query_one(Button)]
+
+            header_geometry = [(w.region.x, w.region.width) for w in header_labels]
+            row_geometry = [(w.region.x, w.region.width) for w in row_cells]
+            assert len(header_geometry) == len(row_geometry) == 4
+            assert header_geometry == row_geometry
+            assert app.query_one("#repo-list").show_vertical_scrollbar
 
     asyncio.run(scenario())
