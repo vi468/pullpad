@@ -10,26 +10,29 @@
 
 ![Pullpad: список репозиториев с кнопками Pull и лог обновления](docs/screenshot.png)
 
-```
-╭─ Pullpad ─────────────────────────── git pull --ff-only — в один клик ─╮
-│  api-client                                main  ● чисто     обновлён 20:42   [ Pull ] │
-│  ~/dev/api-client                                                                       │
-│                                                                                          │
-│  web-app                               feature/ui  ● изменения  ошибка — см. лог  [ Pull ] │
-│  ~/dev/web-app                                                                          │
-╰───────────────────────────── вывод git ────────────────────────────────────────────────╯
-```
-
 ## Установка
 
-Нужны Python 3.11+ (лучше 3.12+) и `git`. Из папки проекта:
+Нужны Python 3.11+ и `git`.
 
 ```bash
-cd ~/dev/pullpad
+git clone https://github.com/vi468/pullpad.git
+cd pullpad
 uv sync
 ```
 
-Без `uv`: `python3 -m venv .venv && .venv/bin/pip install -e .`.
+Если `uv` не установлен: `brew install uv`. Можно обойтись без него:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e .
+```
+
+Чтобы команда `pullpad` работала из любой папки, установите проект как
+инструмент:
+
+```bash
+uv tool install --editable .
+```
 
 ## Первый запуск
 
@@ -50,7 +53,7 @@ uv sync
 Если конфига нет, `pullpad` ищет репозитории в текущей папке. Можно передать
 пути и на один запуск, без сохранения: `pullpad ~/dev ~/work`.
 
-Для короткого запуска добавьте в `~/.zshrc` или `~/.bashrc`:
+Для ещё более короткого запуска добавьте в `~/.zshrc` или `~/.bashrc`:
 
 ```bash
 alias gp="$HOME/dev/pullpad/.venv/bin/pullpad"
