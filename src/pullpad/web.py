@@ -35,6 +35,11 @@ MAX_BODY_BYTES = 4096
 PBKDF2_ITERATIONS = 600_000
 SESSION_COOKIE = "pullpad_session"
 SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
+FAVICON_FILES = {
+    "/favicon.ico": ("favicon.ico", "image/x-icon"),
+    "/favicon.png": ("favicon.png", "image/png"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+}
 
 HTML_CSP = (
     "default-src 'none'; "
@@ -401,8 +406,18 @@ class _Handler(BaseHTTPRequestHandler):
                     },
                 )
                 return
-            if path == "/favicon.ico":
-                self._send(204, b"", "image/x-icon")
+            favicon = FAVICON_FILES.get(path)
+            if favicon is not None:
+                if method != "GET":
+                    self._method_not_allowed("GET")
+                    return
+                filename, content_type = favicon
+                try:
+                    data = Path(__file__).with_name(filename).read_bytes()
+                except OSError:
+                    self._json(404, {"error": "не найдено"})
+                    return
+                self._send(200, data, content_type)
                 return
             if path == "/api/state":
                 if method != "GET":

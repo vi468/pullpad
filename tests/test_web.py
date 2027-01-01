@@ -498,3 +498,26 @@ def test_ask_web_credentials_rejects_mismatch(tmp_path: Path, monkeypatch) -> No
 
     assert cli._ask_web_credentials(path) is None
     assert not path.exists()
+
+
+def test_favicons_are_served_and_linked(remote_pair: RemoteSetup, start_web) -> None:
+    server, _ = start_web([repo_for(remote_pair.clone)])
+
+    expected = {
+        "/favicon.ico": ("image/x-icon", b"\x00\x00\x01\x00"),
+        "/favicon.png": ("image/png", b"\x89PNG\r\n\x1a\n"),
+        "/favicon.svg": ("image/svg+xml", b"<svg"),
+    }
+    for path, (content_type, magic) in expected.items():
+        status, headers, body = request(server, "GET", path)
+        assert status == 200, path
+        assert headers.get_content_type() == content_type
+        assert body.startswith(magic)
+        assert headers.get("Cache-Control") == "no-store"
+
+    status, _, body = request(server, "GET", "/")
+    assert status == 200
+    assert b'rel="icon"' in body
+    assert b'href="/favicon.svg"' in body
+    assert b'href="/favicon.png"' in body
+    assert b'href="/favicon.ico"' in body
