@@ -22,6 +22,7 @@
     --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { margin: 0; min-height: 100%; }
   body {
     background: var(--bg);
@@ -124,6 +125,28 @@
   .log-body .log-headline.ok { color: #8fdc9c; }
   .log-body .log-headline.err { color: var(--red); }
 
+  .login { display: flex; justify-content: center; padding-top: 10vh; }
+  .login-card {
+    width: 100%; max-width: 390px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 14px; padding: 28px 28px 24px;
+  }
+  .login-card h1 { margin: 0; font-size: 27px; letter-spacing: -.01em; }
+  .login-sub { color: var(--muted); margin: 6px 0 18px; font-size: 13px; }
+  .login label { display: block; font-size: 12px; color: var(--muted); margin: 14px 0 6px; }
+  .login input {
+    width: 100%; background: #0c0e12; border: 1px solid var(--line-strong);
+    border-radius: 8px; color: var(--text); padding: 9px 11px; font: inherit;
+  }
+  .login input:focus { outline: 2px solid var(--blue); outline-offset: 1px; border-color: transparent; }
+  .login .primary {
+    margin-top: 20px; width: 100%; padding: 9px 14px; border-radius: 8px; border: none;
+    background: var(--green-btn); color: #06210f; font-weight: 650; font-size: 14px; cursor: pointer;
+  }
+  .login .primary:disabled { opacity: .6; cursor: default; }
+  .login .banner { margin: 0 0 6px; }
+  .login-hint { color: var(--dim); font-size: 12px; margin: 16px 0 0; }
+  .login-hint code { font-family: var(--mono); font-size: 11.5px; }
+
   .foot { margin-top: 14px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: #5f6978; font-size: 12px; }
   .foot code { font-family: var(--mono); font-size: 11.5px; color: #7d8795; }
 
@@ -136,43 +159,64 @@
 </head>
 <body>
 <div class="wrap">
-  <header class="top">
-    <div class="brand">
+  <section id="login" class="login" hidden>
+    <div class="login-card">
       <h1>Pullpad</h1>
-      <p>git pull --ff-only — в один клик</p>
+      <p class="login-sub">Вход в локальную панель. Только этот компьютер.</p>
+      <div id="login-error" class="banner" role="alert" hidden></div>
+      <form id="login-form">
+        <label for="login-user">Логин</label>
+        <input id="login-user" name="username" type="text" autocomplete="username"
+               autocapitalize="none" spellcheck="false" required>
+        <label for="login-password">Пароль</label>
+        <input id="login-password" name="password" type="password"
+               autocomplete="current-password" required>
+        <button id="login-submit" class="primary" type="submit">Войти</button>
+      </form>
+      <p class="login-hint">Логин и пароль задаются один раз в терминале при первом запуске
+        <code>pullpad web</code>. Сессия живёт в этом браузере 30 дней.</p>
     </div>
-    <div class="top-right">
-      <span class="chip"><i></i>только этот компьютер</span>
-      <button id="refresh" class="ghost" type="button">Обновить статусы</button>
-    </div>
-  </header>
+  </section>
 
-  <div id="banner" class="banner" role="alert" hidden></div>
-  <div id="warnings" hidden></div>
-
-  <main>
-    <section class="table" aria-label="Репозитории">
-      <div class="cols" aria-hidden="true">
-        <span>Проект</span>
-        <span>Путь</span>
-        <span>Ветка / состояние</span>
-        <span>Статус</span>
-        <span class="right">Действие</span>
+  <div id="app" hidden>
+    <header class="top">
+      <div class="brand">
+        <h1>Pullpad</h1>
+        <p>git pull --ff-only — в один клик</p>
       </div>
-      <div id="rows"></div>
-      <div id="empty" class="empty">Загружаю статусы…</div>
-    </section>
+      <div class="top-right">
+        <span class="chip"><i></i>только этот компьютер</span>
+        <button id="refresh" class="ghost" type="button">Обновить статусы</button>
+      </div>
+    </header>
 
-    <section class="log" aria-label="Лог последнего действия">
-      <div class="log-head"><span>Лог последнего действия</span><span class="name" id="log-name"></span></div>
-      <div class="log-body" id="log-body" aria-live="polite"></div>
-    </section>
+    <div id="banner" class="banner" role="alert" hidden></div>
+    <div id="warnings" hidden></div>
 
-    <div class="foot">
-      <span>Pull = <code>git pull --ff-only --no-rebase --no-autostash</code></span>
-      <span>127.0.0.1 · токен на запуск</span>
-    </div>
-  </main>
+    <main>
+      <section class="table" aria-label="Репозитории">
+        <div class="cols" aria-hidden="true">
+          <span>Проект</span>
+          <span>Путь</span>
+          <span>Ветка / состояние</span>
+          <span>Статус</span>
+          <span class="right">Действие</span>
+        </div>
+        <div id="rows"></div>
+        <div id="empty" class="empty">Загружаю статусы…</div>
+      </section>
+
+      <section class="log" aria-label="Лог последнего действия">
+        <div class="log-head"><span>Лог последнего действия</span><span class="name" id="log-name"></span></div>
+        <div class="log-body" id="log-body" aria-live="polite"></div>
+      </section>
+
+      <div class="foot">
+        <span>Pull = <code>git pull --ff-only --no-rebase --no-autostash</code></span>
+        <span>127.0.0.1 · вход по логину и паролю</span>
+      </div>
+    </main>
+  </div>
 </div>
 
 <script>
@@ -187,30 +231,21 @@
   const logNameEl = $("log-name");
   const logBodyEl = $("log-body");
   const refreshBtn = $("refresh");
+  const loginEl = $("login");
+  const loginFormEl = $("login-form");
+  const loginUserEl = $("login-user");
+  const loginPasswordEl = $("login-password");
+  const loginSubmitEl = $("login-submit");
+  const loginErrorEl = $("login-error");
+  const appEl = $("app");
 
   const inFlight = new Set();
   let currentState = { home: "", repos: [], warnings: [] };
-  let token = "";
+  let loggedIn = false;
+  let loginBusy = false;
   let loading = false;
   let initialised = false;
   let lastLoadedAt = 0;
-
-  // Токен приходит во фрагменте ссылки: он не уходит на сервер при загрузке
-  // страницы и не попадает в access-логи. Убираем его из адресной строки,
-  // но запоминаем в sessionStorage, чтобы пережить перезагрузку вкладки.
-  (function readToken() {
-    if (location.hash.length > 1) {
-      try {
-        token = decodeURIComponent(location.hash.slice(1));
-      } catch (_) {
-        token = location.hash.slice(1);
-      }
-      try { sessionStorage.setItem("pullpad.token", token); } catch (_) {}
-      history.replaceState(null, "", location.pathname + location.search);
-    } else {
-      try { token = sessionStorage.getItem("pullpad.token") || ""; } catch (_) { token = ""; }
-    }
-  })();
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -232,7 +267,7 @@
 
   async function api(path, options) {
     const opts = options || {};
-    const headers = { "Authorization": "Bearer " + token };
+    const headers = {};
     let body;
     if (opts.method === "POST") {
       headers["Content-Type"] = "application/json";
@@ -243,6 +278,7 @@
       headers,
       body,
       cache: "no-store",
+      credentials: "same-origin",
     });
     let data = null;
     try { data = await response.json(); } catch (_) {}
@@ -254,9 +290,31 @@
     return data;
   }
 
+  function setLoginError(text) {
+    loginErrorEl.textContent = text || "";
+    loginErrorEl.hidden = !text;
+  }
+
+  function showLogin(message) {
+    loggedIn = false;
+    appEl.hidden = true;
+    loginEl.hidden = false;
+    setLoginError(message || "");
+    if (!loginUserEl.value) loginUserEl.focus();
+  }
+
+  function showApp() {
+    loggedIn = true;
+    loginEl.hidden = true;
+    appEl.hidden = false;
+    setLoginError("");
+    hideBanner();
+  }
+
   function handleError(error) {
     if (error && error.status === 401) {
-      showBanner("Токен не подошёл. Перезапусти pullpad web и открой свежую ссылку из терминала.");
+      showLogin(loggedIn ? "Сессия закончилась — войди снова." : "");
+      return;
     } else if (error && error.status === 403) {
       showBanner("Сервер отклонил запрос. Открывай страницу по адресу http://127.0.0.1:порт/.");
     } else {
@@ -427,14 +485,22 @@
     try {
       currentState = await api("/api/state");
       initialised = true;
+      if (!loggedIn) showApp();
       hideBanner();
     } catch (error) {
       initialised = true;
-      handleError(error);
+      if (error && error.status === 401) {
+        showLogin(loggedIn ? "Сессия закончилась — войди снова." : "");
+      } else if (loggedIn) {
+        handleError(error);
+      } else {
+        showLogin("Не получилось связаться с сервером: "
+          + (error && error.message ? error.message : String(error)));
+      }
     } finally {
       setLoading(false);
       lastLoadedAt = Date.now();
-      render();
+      if (loggedIn) render();
     }
   }
 
@@ -451,24 +517,61 @@
         hideBanner();
       }
     } catch (error) {
-      handleError(error);
-      try {
-        currentState = await api("/api/state");
-      } catch (stateError) {
-        handleError(stateError);
+      if (error && error.status === 401) {
+        showLogin(loggedIn ? "Сессия закончилась — войди снова." : "");
+      } else {
+        handleError(error);
+        try {
+          currentState = await api("/api/state");
+        } catch (stateError) {
+          handleError(stateError);
+        }
       }
     } finally {
       inFlight.delete(repo.id);
-      render();
+      if (loggedIn) render();
     }
   }
 
+  loginFormEl.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (loginBusy) return;
+    const username = loginUserEl.value.trim();
+    const password = loginPasswordEl.value;
+    if (!username || !password) {
+      setLoginError("Введи логин и пароль.");
+      return;
+    }
+    loginBusy = true;
+    loginSubmitEl.disabled = true;
+    loginSubmitEl.textContent = "Вхожу…";
+    setLoginError("");
+    try {
+      await api("/api/login", { method: "POST", body: { username, password } });
+      loginPasswordEl.value = "";
+      showApp();
+      await loadState();
+    } catch (error) {
+      if (error && error.status === 401) {
+        setLoginError("Неверный логин или пароль.");
+      } else {
+        setLoginError("Не получилось войти: "
+          + (error && error.message ? error.message : String(error)));
+      }
+    } finally {
+      loginBusy = false;
+      loginSubmitEl.disabled = false;
+      loginSubmitEl.textContent = "Войти";
+    }
+  });
+
   refreshBtn.addEventListener("click", () => {
-    if (!loading) loadState();
+    if (loggedIn && !loading) loadState();
   });
 
   // r — как в TUI.
   document.addEventListener("keydown", (event) => {
+    if (!loggedIn) return;
     if (event.key !== "r" || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target;
     if (target && target.tagName && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
@@ -477,12 +580,11 @@
 
   // Вернулся на вкладку — перечитай статусы, как по «r» (но не чаще раза в 15 с).
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && initialised && !loading && Date.now() - lastLoadedAt > 15000) {
+    if (!document.hidden && loggedIn && !loading && Date.now() - lastLoadedAt > 15000) {
       loadState();
     }
   });
 
-  render();
   loadState();
 })();
 </script>

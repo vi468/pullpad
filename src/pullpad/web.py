@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import hashlib
 import hmac
 import json
 import secrets
@@ -8,11 +11,14 @@ import sys
 import threading
 import time
 import traceback
+from dataclasses import dataclass
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import urlsplit
 
+from .fsutil import write_text_atomic
 from .git_ops import (
     PullOutcome,
     RepoStatus,
@@ -26,6 +32,9 @@ from .state import order_repos, save_state
 DEFAULT_PORT = 8765
 LOG_OUTPUT_LIMIT = 3000
 MAX_BODY_BYTES = 4096
+PBKDF2_ITERATIONS = 600_000
+SESSION_COOKIE = "pullpad_session"
+SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
 
 HTML_CSP = (
     "default-src 'none'; "
@@ -45,6 +54,157 @@ class UnknownRepo(Exception):
 
 class RepoBusy(Exception):
     """Этот репозиторий уже обновляется другим запросом."""
+
+
+class CredentialsError(Exception):
+    """Файл с логином и паролем не читается или не сохраняется."""
+
+
+@dataclass(frozen=True)
+class Credentials:
+    """Сохранённые учётные данные веб-интерфейса и ключ сессий."""
+
+    username: str
+    salt: bytes
+    password_hash: bytes
+    iterations: int
+    session_secret: bytes
+
+
+def _b64encode(value: bytes) -> str:
+    return base64.b64encode(value).decode("ascii")
+
+
+def _b64decode(value: str) -> bytes:
+    return base64.b64decode(value.encode("ascii"), validate=True)
+
+
+def save_credentials(
+    path: Path,
+    username: str,
+    password: str,
+    *,
+    iterations: int = PBKDF2_ITERATIONS,
+) -> Credentials:
+    """Сохранить логин и хеш пароля (PBKDF2-HMAC-SHA256) в файл 0600."""
+    username = username.strip()
+    if not username:
+        raise ValueError("логин не может быть пустым")
+    if not password:
+        raise ValueError("пароль не может быть пустым")
+
+    salt = secrets.token_bytes(16)
+    credentials = Credentials(
+        username=username,
+        salt=salt,
+        password_hash=hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), salt, iterations
+        ),
+        iterations=iterations,
+        session_secret=secrets.token_bytes(32),
+    )
+    payload = {
+        "version": 1,
+        "username": credentials.username,
+        "iterations": credentials.iterations,
+        "salt": _b64encode(credentials.salt),
+        "password_hash": _b64encode(credentials.password_hash),
+        "session_secret": _b64encode(credentials.session_secret),
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_text_atomic(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+        path.chmod(0o600)
+    except OSError as exc:
+        raise CredentialsError(f"не удалось сохранить {path}: {exc}") from exc
+    return credentials
+
+
+def load_credentials(path: Path) -> Credentials | None:
+    """Прочитать учётные данные; ``None``, если файла ещё нет."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise CredentialsError(f"не удалось прочитать {path}: {exc}") from exc
+    try:
+        data = json.loads(text)
+        if not isinstance(data, dict) or data.get("version") != 1:
+            raise ValueError("неизвестный формат")
+        username = data["username"]
+        iterations = data["iterations"]
+        if not isinstance(username, str) or not username:
+            raise ValueError("пустой логин")
+        if (
+            isinstance(iterations, bool)
+            or not isinstance(iterations, int)
+            or iterations < 1000
+        ):
+            raise ValueError("некорректные iterations")
+        credentials = Credentials(
+            username=username,
+            salt=_b64decode(data["salt"]),
+            password_hash=_b64decode(data["password_hash"]),
+            iterations=iterations,
+            session_secret=_b64decode(data["session_secret"]),
+        )
+    except (KeyError, TypeError, ValueError, binascii.Error) as exc:
+        raise CredentialsError(f"файл {path} повреждён: {exc}") from exc
+    if len(credentials.password_hash) != 32 or len(credentials.session_secret) != 32:
+        raise CredentialsError(f"файл {path} повреждён: неожиданная длина ключа")
+    return credentials
+
+
+def verify_password(credentials: Credentials, username: str, password: str) -> bool:
+    """Проверить логин и пароль; хеш считается всегда, без раннего выхода."""
+    candidate = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        credentials.salt,
+        credentials.iterations,
+    )
+    name_ok = hmac.compare_digest(
+        username.encode("utf-8"), credentials.username.encode("utf-8")
+    )
+    hash_ok = hmac.compare_digest(candidate, credentials.password_hash)
+    return name_ok and hash_ok
+
+
+def make_session_cookie(
+    credentials: Credentials,
+    *,
+    ttl_seconds: int = SESSION_TTL_SECONDS,
+    now: float | None = None,
+) -> str:
+    """Подписанная кука сессии: срок + HMAC, без серверного хранилища."""
+    current = time.time() if now is None else now
+    expires = int(current + ttl_seconds)
+    message = f"{credentials.username}\0{expires}".encode("utf-8")
+    signature = hmac.new(
+        credentials.session_secret, message, hashlib.sha256
+    ).hexdigest()
+    return f"{expires}.{signature}"
+
+
+def session_is_valid(
+    credentials: Credentials, value: str, *, now: float | None = None
+) -> bool:
+    try:
+        expires_text, signature = value.split(".", 1)
+        expires = int(expires_text)
+    except (ValueError, AttributeError):
+        return False
+    current = time.time() if now is None else now
+    if expires < current:
+        return False
+    message = f"{credentials.username}\0{expires}".encode("utf-8")
+    expected = hmac.new(
+        credentials.session_secret, message, hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(
+        signature.encode("utf-8", "replace"), expected.encode("utf-8")
+    )
 
 
 def _trim_output(output: str) -> str:
@@ -195,13 +355,12 @@ class PullpadHTTPServer(ThreadingHTTPServer):
         *,
         html: bytes,
         state: WebState,
-        token: str,
+        credentials: Credentials,
     ) -> None:
         super().__init__(address, _Handler)
         self.html = html
         self.state = state
-        self.token = token
-        self.token_bytes = token.encode("utf-8")
+        self.credentials = credentials
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -250,7 +409,7 @@ class _Handler(BaseHTTPRequestHandler):
                     self._method_not_allowed("GET")
                     return
                 if not self._authorized():
-                    self._json(401, {"error": "нужен токен"})
+                    self._json(401, {"error": "нужен вход"})
                     return
                 self._json(200, self.server.state.snapshot())
                 return
@@ -259,6 +418,12 @@ class _Handler(BaseHTTPRequestHandler):
                     self._method_not_allowed("POST")
                     return
                 self._pull()
+                return
+            if path == "/api/login":
+                if method != "POST":
+                    self._method_not_allowed("POST")
+                    return
+                self._login()
                 return
             self._json(404, {"error": "не найдено"})
         except (BrokenPipeError, ConnectionResetError):
@@ -275,32 +440,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(403, {"error": "запрос с чужого Origin"})
             return
         if not self._authorized():
-            self._json(401, {"error": "нужен токен"})
+            self._json(401, {"error": "нужен вход"})
             return
-
-        content_type = (
-            self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-        )
-        if content_type != "application/json":
-            self._json(415, {"error": "ожидается application/json"})
+        payload = self._read_json_body()
+        if payload is None:
             return
-        try:
-            length = int(self.headers.get("Content-Length", ""))
-        except ValueError:
-            length = -1
-        if length > MAX_BODY_BYTES:
-            self._json(413, {"error": "слишком большое тело запроса"})
-            return
-        if length < 0:
-            self._json(400, {"error": "некорректная длина тела запроса"})
-            return
-        try:
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            self._json(400, {"error": "некорректный JSON"})
-            return
-
-        repo_id = payload.get("id") if isinstance(payload, dict) else None
+        repo_id = payload.get("id")
         if not isinstance(repo_id, str) or not repo_id:
             self._json(400, {"error": "нужно поле id"})
             return
@@ -314,6 +459,66 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._json(200, result)
 
+    def _login(self) -> None:
+        if not self._origin_ok():
+            self._json(403, {"error": "запрос с чужого Origin"})
+            return
+        payload = self._read_json_body()
+        if payload is None:
+            return
+        username = payload.get("username")
+        password = payload.get("password")
+        if (
+            not isinstance(username, str)
+            or not isinstance(password, str)
+            or not username
+            or not password
+        ):
+            self._json(400, {"error": "нужны логин и пароль"})
+            return
+        if not verify_password(self.server.credentials, username, password):
+            # Небольшая пауза против перебора; ошибка не говорит, что именно не так.
+            time.sleep(0.5)
+            self._json(401, {"error": "неверный логин или пароль"})
+            return
+        value = make_session_cookie(self.server.credentials)
+        cookie = (
+            f"{SESSION_COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/; "
+            f"Max-Age={SESSION_TTL_SECONDS}"
+        )
+        self._json(
+            200,
+            {"ok": True, "username": self.server.credentials.username},
+            headers={"Set-Cookie": cookie},
+        )
+
+    def _read_json_body(self) -> dict[str, Any] | None:
+        content_type = (
+            self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        )
+        if content_type != "application/json":
+            self._json(415, {"error": "ожидается application/json"})
+            return None
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            length = -1
+        if length > MAX_BODY_BYTES:
+            self._json(413, {"error": "слишком большое тело запроса"})
+            return None
+        if length < 0:
+            self._json(400, {"error": "некорректная длина тела запроса"})
+            return None
+        try:
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._json(400, {"error": "некорректный JSON"})
+            return None
+        if not isinstance(payload, dict):
+            self._json(400, {"error": "ожидался JSON-объект"})
+            return None
+        return payload
+
     # ------------------------------------------------------------------ проверки
 
     def _host_ok(self) -> bool:
@@ -326,7 +531,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _origin_ok(self) -> bool:
         origin = self.headers.get("Origin")
         if origin is None:
-            # Не браузер (curl и т. п.): токен всё равно обязателен.
+            # Не браузер (curl и т. п.): сессионная кука всё равно обязательна.
             return True
         port = self.server.server_address[1]
         return origin in (
@@ -334,13 +539,23 @@ class _Handler(BaseHTTPRequestHandler):
             f"http://localhost:{port}",
         )
 
+    def _session_value(self) -> str | None:
+        raw = self.headers.get("Cookie", "")
+        if not raw:
+            return None
+        jar = SimpleCookie()
+        try:
+            jar.load(raw)
+        except CookieError:
+            return None
+        morsel = jar.get(SESSION_COOKIE)
+        return morsel.value if morsel is not None else None
+
     def _authorized(self) -> bool:
-        header = self.headers.get("Authorization", "")
-        scheme, separator, value = header.partition(" ")
-        if not separator or scheme.lower() != "bearer":
+        value = self._session_value()
+        if not value:
             return False
-        provided = value.strip().encode("utf-8", "replace")
-        return hmac.compare_digest(provided, self.server.token_bytes)
+        return session_is_valid(self.server.credentials, value)
 
     # ------------------------------------------------------------------ ответы
 
@@ -390,7 +605,7 @@ def create_server(
     warnings: Sequence[str] = (),
     port: int = DEFAULT_PORT,
     pull_timeout: float = 120.0,
-    token: str | None = None,
+    credentials: Credentials,
 ) -> PullpadHTTPServer:
     html = default_webui_path().read_bytes()
     state = WebState(
@@ -404,7 +619,7 @@ def create_server(
         ("127.0.0.1", port),
         html=html,
         state=state,
-        token=token or secrets.token_urlsafe(32),
+        credentials=credentials,
     )
 
 
@@ -416,6 +631,7 @@ def serve(
     warnings: Sequence[str] = (),
     port: int = DEFAULT_PORT,
     pull_timeout: float = 120.0,
+    credentials: Credentials,
 ) -> int:
     for warning in warnings:
         print(f"  ⚠ {warning}", file=sys.stderr)
@@ -427,6 +643,7 @@ def serve(
             warnings=warnings,
             port=port,
             pull_timeout=pull_timeout,
+            credentials=credentials,
         )
     except OSError as exc:
         print(
@@ -437,8 +654,11 @@ def serve(
         return 2
 
     actual_port = server.server_address[1]
-    print(f"Pullpad web: http://127.0.0.1:{actual_port}/#{server.token}")
-    print("Только этот компьютер. Ctrl+C — остановить.")
+    print(f"Pullpad web: http://127.0.0.1:{actual_port}/")
+    print(
+        f"Вход: логин {credentials.username}, пароль — тот, что задан при первом запуске. "
+        "Только этот компьютер. Ctrl+C — остановить."
+    )
     sys.stdout.flush()
     try:
         server.serve_forever()
